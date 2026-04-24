@@ -11,7 +11,7 @@ func main() {
 	ln, err := net.Listen("tcp", ":42069")
 
 	if err != nil {
-		fmt.Printf("Failed starting listener")
+		fmt.Println("Failed starting listener")
 		return
 	}
 	defer ln.Close()
@@ -19,18 +19,18 @@ func main() {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			fmt.Printf("Failed accepting conn")
+			fmt.Println("Failed accepting conn")
 			return
 		}
 
-		fmt.Print("accepted connection")
+		fmt.Println("accepted connection")
 
 		lineChan := getLinesChannel(conn)
 		for line := range lineChan {
 			fmt.Printf("%v\n", line)
 		}
 
-		fmt.Printf("connection closed")
+		fmt.Println("connection closed")
 	}
 }
 
