@@ -58,6 +58,7 @@ func getLinesChannel(f io.ReadCloser) <-chan string {
 				line = splited[1]
 			}
 		}
+		lineChan<-line
 		close(lineChan)
 	}()
 
