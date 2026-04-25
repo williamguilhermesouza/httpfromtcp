@@ -11,7 +11,7 @@ import (
 const bufferSize = 8
 const crlf = "\r\n"
 
-const requestStateInitialized = 0 
+const requestStateInitialized = 0
 const requestStateDone = 1
 
 type Request struct {
@@ -38,6 +38,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 			buffer = newBuffer
 		}
 
+		// read into buffer
 		numBytesRead, err := reader.Read(buffer[readToIndex:])
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -47,17 +48,16 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 
 			return nil, err
 		}
-
 		readToIndex += numBytesRead
+
+		// parse from the buffer
 		numBytesConsumed, err := request.parse(buffer[:readToIndex])
 		if err != nil {
 			return nil, err
 		}
 
-		if numBytesConsumed > 0 {
-			copy(buffer, buffer[numBytesConsumed:readToIndex])
-			readToIndex -= numBytesConsumed
-		}
+		copy(buffer, buffer[numBytesConsumed:readToIndex])
+		readToIndex -= numBytesConsumed
 	}
 
 	return request, nil
