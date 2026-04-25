@@ -9,6 +9,10 @@ import (
 )
 
 const bufferSize = 8
+const crlf = "\r\n"
+
+const requestStateInitialized = 0 
+const requestStateDone = 1
 
 type Request struct {
 	RequestLine RequestLine
@@ -22,11 +26,11 @@ type RequestLine struct {
 }
 
 func RequestFromReader(reader io.Reader) (*Request, error) {
-	request := &Request{}
+	request := &Request{state: requestStateInitialized}
 	readToIndex := 0
 	buffer := make([]byte, bufferSize)
 
-	for request.state != 1 {
+	for request.state != requestStateDone {
 		// grow buffer size
 		if len(buffer) == readToIndex {
 			newBuffer := make([]byte, len(buffer)*2)
@@ -35,23 +39,24 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		}
 
 		numBytesRead, err := reader.Read(buffer[readToIndex:])
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				request.state = requestStateDone
+				break
+			}
+
+			return nil, err
+		}
 
 		readToIndex += numBytesRead
-		numBytesConsumed, parseErr := request.parse(buffer[:readToIndex])
-		if parseErr != nil {
-			return nil, parseErr
+		numBytesConsumed, err := request.parse(buffer[:readToIndex])
+		if err != nil {
+			return nil, err
 		}
 
 		if numBytesConsumed > 0 {
 			copy(buffer, buffer[numBytesConsumed:readToIndex])
 			readToIndex -= numBytesConsumed
-		}
-
-		if err == io.EOF {
-			request.state = 1
-			break
-		} else if err != nil {
-			return nil, err
 		}
 	}
 
@@ -71,14 +76,14 @@ func (r *Request) parse(data []byte) (int, error) {
 	}
 
 	if numBytesConsumed > 0 {
-		r.state = 1
+		r.state = requestStateDone
 	}
 
 	return numBytesConsumed, nil
 }
 
 func parseRequestLine(request *Request, data string) (int, error) {
-	requestLineStr, _, ok := strings.Cut(data, "\r\n")
+	requestLineStr, _, ok := strings.Cut(data, crlf)
 	if !ok {
 		return 0, nil
 	}
@@ -112,5 +117,5 @@ func parseRequestLine(request *Request, data string) (int, error) {
 
 	request.RequestLine = requestLine
 
-	return len(requestLineStr) + 2, nil
+	return len(requestLineStr) + len(crlf), nil
 }
