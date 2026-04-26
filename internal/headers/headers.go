@@ -1,14 +1,18 @@
-// package headers is responsible for parsing request headers
+// Package headers is responsible for parsing request headers
 // and sending responses
 package headers
 
 import (
 	"errors"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 const crlf = "\r\n"
 const separator = ":"
+
+var keySpecialChars = []rune{'!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~'}
 
 type Headers map[string]string
 
@@ -38,11 +42,27 @@ func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 		return 0, false, errors.New("whitespace between key name and separator")
 	}
 
+	trimmedKey := strings.Trim(keyText, " ")
+	if !isKeyValid(trimmedKey) {
+		return 0, false, errors.New("key name contains invalid characters")
+	}
 
-	key := strings.Trim(keyText, " ")
+	key := strings.ToLower(trimmedKey)
 	value := strings.Trim(valueText, " ")
 	numBytesConsumed := fieldLineEnd + 2
-	
+
 	h[key] = value
 	return numBytesConsumed, false, nil
+}
+
+func isKeyValid(trimmedKey string) bool {
+	for i := 0; i < len(trimmedKey); i++ {
+		c := rune(trimmedKey[i])
+
+		if !unicode.IsLetter(c) && !unicode.IsDigit(c) && !slices.Contains(keySpecialChars, c) {
+			return false
+		}
+	}
+
+	return true
 }
