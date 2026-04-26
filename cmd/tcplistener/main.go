@@ -2,16 +2,16 @@ package main
 
 import (
 	"fmt"
-	"io"
-	"strings"
 	"net"
+
+	"github.com/williamguilhermesouza/httpfromtcp/internal/request"
 )
 
 func main() {
 	ln, err := net.Listen("tcp", ":42069")
 
 	if err != nil {
-		fmt.Println("Failed starting listener")
+		fmt.Println("failed starting listener")
 		return
 	}
 	defer ln.Close()
@@ -19,49 +19,24 @@ func main() {
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			fmt.Println("Failed accepting conn")
+			fmt.Println("failed accepting conn")
 			return
 		}
 
 		fmt.Println("accepted connection")
 
-		lineChan := getLinesChannel(conn)
-		for line := range lineChan {
-			fmt.Printf("%v\n", line)
+		request, err := request.RequestFromReader(conn)
+		if err != nil {
+			fmt.Println("failed parsing request")
+			return
 		}
+
+		requestLine := request.RequestLine
+		fmt.Println("Request line:")
+		fmt.Printf("- Method: %v\n", requestLine.Method)
+		fmt.Printf("- Target: %v\n", requestLine.RequestTarget)
+		fmt.Printf("- Version: %v\n", requestLine.HTTPVersion)
 
 		fmt.Println("connection closed")
 	}
 }
-
-func getLinesChannel(f io.ReadCloser) <-chan string {
-	lineChan := make(chan string)
-
-	go func() {
-		buffer := make([]byte, 8)
-		var line string
-
-		for {
-			size, err := f.Read(buffer)
-
-			if err == io.EOF {
-				break
-			} else if err != nil {
-				fmt.Print("unexpected error")
-				break
-			}
-
-			line += string(buffer[:size])
-			splited := strings.Split(line, "\n")
-			if len(splited) > 1 {
-				lineChan<-splited[0]
-				line = splited[1]
-			}
-		}
-		lineChan<-line
-		close(lineChan)
-	}()
-
-	return lineChan
-}
-
