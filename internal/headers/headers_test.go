@@ -29,6 +29,18 @@ func TestValidSingleWithUpperCaseKey(t *testing.T) {
 	assert.False(t, done)
 }
 
+func TestMultipleHeaderValues(t *testing.T) {
+	headers := NewHeaders()
+	headers["host"] = "previous value"
+	data := []byte("Host: localhost:42069\r\n\r\n")
+	n, done, err := headers.Parse(data)
+	require.NoError(t, err)
+	require.NotNil(t, headers)
+	assert.Equal(t, "previous value,localhost:42069", headers["host"])
+	assert.Equal(t, 23, n)
+	assert.False(t, done)
+}
+
 func TestInvalidSpacingHeader(t *testing.T) {
 	headers := NewHeaders()
 	data := []byte("       Host : localhost:42069       \r\n\r\n")

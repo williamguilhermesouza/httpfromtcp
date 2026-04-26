@@ -51,6 +51,12 @@ func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 	value := strings.Trim(valueText, " ")
 	numBytesConsumed := fieldLineEnd + 2
 
+	// check if key already exists
+	prev, ok := h[key]
+	if ok {
+		value = prev + "," + value
+	}
+
 	h[key] = value
 	return numBytesConsumed, false, nil
 }
