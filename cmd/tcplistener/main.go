@@ -37,6 +37,13 @@ func main() {
 		fmt.Printf("- Target: %v\n", requestLine.RequestTarget)
 		fmt.Printf("- Version: %v\n", requestLine.HTTPVersion)
 
+		headers := request.Headers
+
+		fmt.Println("Headers:")
+		for k,v := range headers {
+			fmt.Printf("- %v: %v\n", k, v)
+		}
+
 		fmt.Println("connection closed")
 	}
 }
