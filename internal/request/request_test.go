@@ -10,11 +10,11 @@ import (
 
 func TestGoodRequestLine(t *testing.T) {
 	reader := &chunkReader{
-		data: 			"GET / HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		data:            "GET / HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
 		numBytesPerRead: 3,
 	}
 
-	r, err := RequestFromReader(reader) 
+	r, err := RequestFromReader(reader)
 	require.NoError(t, err)
 	require.NotNil(t, r)
 	assert.Equal(t, "GET", r.RequestLine.Method)
@@ -24,7 +24,7 @@ func TestGoodRequestLine(t *testing.T) {
 
 func TestGoodRequestLineWithPath(t *testing.T) {
 	reader := &chunkReader{
-		data: 			"GET /coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		data:            "GET /coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
 		numBytesPerRead: 1,
 	}
 
@@ -40,10 +40,10 @@ func TestGoodPOSTRequestWithPath(t *testing.T) {
 	postData := "POST /coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n"
 
 	reader := &chunkReader{
-		data: 				postData,
-		numBytesPerRead: 	len(postData),
+		data:            postData,
+		numBytesPerRead: len(postData),
 	}
-	
+
 	r, err := RequestFromReader(reader)
 	require.NoError(t, err)
 	require.NotNil(t, r)
@@ -54,30 +54,109 @@ func TestGoodPOSTRequestWithPath(t *testing.T) {
 
 func TestInvalidNumberOfPartsInRequestLine(t *testing.T) {
 	reader := &chunkReader{
-		data: 			"/coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		data:            "/coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
 		numBytesPerRead: 2,
 	}
-	
+
 	_, err := RequestFromReader(reader)
 	require.Error(t, err)
 }
 
 func TestInvalidOOOMethodRequestLine(t *testing.T) {
 	reader := &chunkReader{
-		data: 			"/coffee GET HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		data:            "/coffee GET HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
 		numBytesPerRead: 1,
 	}
-	
+
 	_, err := RequestFromReader(reader)
 	require.Error(t, err)
 }
 
 func TestInvalidVersionInRequestLine(t *testing.T) {
 	reader := &chunkReader{
-		data: 			"GET /coffee HTTP/2.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		data:            "GET /coffee HTTP/2.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
 		numBytesPerRead: 3,
 	}
-	
+
+	_, err := RequestFromReader(reader)
+	require.Error(t, err)
+}
+
+func TestStandardHeaders(t *testing.T) {
+	reader := &chunkReader{
+		data:            "GET / HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n",
+		numBytesPerRead: 3,
+	}
+	r, err := RequestFromReader(reader)
+	require.NoError(t, err)
+	require.NotNil(t, r)
+	assert.Equal(t, "localhost:42069", r.Headers["host"])
+	assert.Equal(t, "curl/7.81.0", r.Headers["user-agent"])
+	assert.Equal(t, "*/*", r.Headers["accept"])
+}
+
+func TestMalformedHeader(t *testing.T) {
+	reader := &chunkReader{
+		data:            "GET / HTTP/1.1\r\nHost localhost:42069\r\n\r\n",
+		numBytesPerRead: 3,
+	}
+	_, err := RequestFromReader(reader)
+	require.Error(t, err)
+}
+
+func TestEmptyHeaders(t *testing.T) {
+	reader := &chunkReader{
+		data:            "GET / HTTP/1.1\r\n\r\n",
+		numBytesPerRead: 2,
+	}
+
+	r, err := RequestFromReader(reader)
+	require.NoError(t, err)
+	require.NotNil(t, r)
+	assert.Empty(t, r.Headers)
+}
+
+func TestDuplicateHeaders(t *testing.T) {
+	reader := &chunkReader{
+		data: "GET / HTTP/1.1\r\n" +
+			"Host: first.com\r\n" +
+			"Host: second.com\r\n" +
+			"\r\n",
+		numBytesPerRead: 4,
+	}
+
+	r, err := RequestFromReader(reader)
+	require.NoError(t, err)
+	require.NotNil(t, r)
+
+	// assuming last header wins
+	assert.Equal(t, "first.com,second.com", r.Headers["host"])
+}
+
+func TestCaseInsensitiveHeaders(t *testing.T) {
+	reader := &chunkReader{
+		data: "GET / HTTP/1.1\r\n" +
+			"HoSt: localhost\r\n" +
+			"USER-AGENT: test-agent\r\n" +
+			"\r\n",
+		numBytesPerRead: 3,
+	}
+
+	r, err := RequestFromReader(reader)
+	require.NoError(t, err)
+	require.NotNil(t, r)
+
+	assert.Equal(t, "localhost", r.Headers["host"])
+	assert.Equal(t, "test-agent", r.Headers["user-agent"])
+}
+
+func TestMissingEndOfHeaders(t *testing.T) {
+	reader := &chunkReader{
+		data: "GET / HTTP/1.1\r\n" +
+			"Host: localhost\r\n",
+		numBytesPerRead: 2,
+	}
+
 	_, err := RequestFromReader(reader)
 	require.Error(t, err)
 }

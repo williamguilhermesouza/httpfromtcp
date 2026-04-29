@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/williamguilhermesouza/httpfromtcp/internal/headers"
 )
 
 const bufferSize = 8
@@ -13,9 +15,11 @@ const crlf = "\r\n"
 
 const requestStateInitialized = 0
 const requestStateDone = 1
+const requestStateParsingHeaders = 2
 
 type Request struct {
 	RequestLine RequestLine
+	Headers     headers.Headers
 	state       int
 }
 
@@ -42,7 +46,9 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		numBytesRead, err := reader.Read(buffer[readToIndex:])
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				request.state = requestStateDone
+				if request.state != requestStateDone {
+					return nil, errors.New("malformed request: missing crlf end")
+				}
 				break
 			}
 
@@ -66,20 +72,70 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 func (r *Request) parse(data []byte) (int, error) {
 	if r.state == 1 {
 		return 0, errors.New("trying to read data in done state")
-	} else if r.state != 0 {
+	}
+
+	totalBytesParsed := 0
+	for r.state != requestStateDone {
+		n, err := r.parseSingle(data[totalBytesParsed:])
+		if err != nil {
+			return 0, err
+		}
+
+		if n <= 0 {
+			return totalBytesParsed, nil
+		}
+
+		totalBytesParsed += n
+	}
+
+	return totalBytesParsed, nil
+}
+
+func (r *Request) parseSingle(data []byte) (int, error) {
+	switch r.state {
+	case requestStateInitialized:
+		numBytesConsumed, err := parseRequestLine(r, string(data))
+		if err != nil {
+			return 0, err
+		}
+
+		if numBytesConsumed > 0 {
+			r.state = requestStateParsingHeaders
+		}
+
+		return numBytesConsumed, nil
+	case requestStateDone:
+		return 0, errors.New("trying to read data in done state")
+	case requestStateParsingHeaders:
+		if r.Headers == nil {
+			r.Headers = headers.NewHeaders()
+		}
+
+		totalBytesConsumed := 0
+
+		for {
+			bytesConsumed, done, err := r.Headers.Parse(data[totalBytesConsumed:])
+			if err != nil {
+				return 0, err
+			}
+
+			// need more data
+			if bytesConsumed == 0 {
+				return totalBytesConsumed, nil
+			}
+
+			totalBytesConsumed += bytesConsumed
+
+			if done {
+				r.state = requestStateDone
+				break
+			}
+		}
+
+		return totalBytesConsumed, nil
+	default:
 		return 0, errors.New("unknown data state")
 	}
-
-	numBytesConsumed, err := parseRequestLine(r, string(data))
-	if err != nil {
-		return 0, err
-	}
-
-	if numBytesConsumed > 0 {
-		r.state = requestStateDone
-	}
-
-	return numBytesConsumed, nil
 }
 
 func parseRequestLine(request *Request, data string) (int, error) {
