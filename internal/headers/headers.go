@@ -61,6 +61,14 @@ func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 	return numBytesConsumed, false, nil
 }
 
+func (h Headers) Get(key string) (string, bool) {
+	parsedKey := strings.ToLower(strings.Trim(key, " "))
+
+	val, ok := h[parsedKey]
+	return val, ok
+}
+
+
 func isKeyValid(trimmedKey string) bool {
 	for i := 0; i < len(trimmedKey); i++ {
 		c := rune(trimmedKey[i])

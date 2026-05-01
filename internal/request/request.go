@@ -5,6 +5,7 @@ package request
 import (
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/williamguilhermesouza/httpfromtcp/internal/headers"
@@ -16,11 +17,14 @@ const crlf = "\r\n"
 const requestStateInitialized = 0
 const requestStateDone = 1
 const requestStateParsingHeaders = 2
+const requestStateParsingBody = 3
 
 type Request struct {
-	RequestLine RequestLine
-	Headers     headers.Headers
-	state       int
+	RequestLine 	RequestLine
+	Headers     	headers.Headers
+	ContentLength	int
+	Body        	[]byte
+	state       	int
 }
 
 type RequestLine struct {
@@ -47,7 +51,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				if request.state != requestStateDone {
-					return nil, errors.New("malformed request: missing crlf end")
+					return nil, errors.New("malformed request: incomplete http request")
 				}
 				break
 			}
@@ -70,7 +74,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 }
 
 func (r *Request) parse(data []byte) (int, error) {
-	if r.state == 1 {
+	if r.state == requestStateDone {
 		return 0, errors.New("trying to read data in done state")
 	}
 
@@ -127,12 +131,54 @@ func (r *Request) parseSingle(data []byte) (int, error) {
 			totalBytesConsumed += bytesConsumed
 
 			if done {
-				r.state = requestStateDone
+				if contentLength, ok := r.Headers.Get("content-length"); ok {
+					l, err := strconv.Atoi(contentLength)
+					if err != nil {
+						return 0, err
+					}
+
+					if l < 0 {
+						return 0, errors.New("content-length must not be negative")
+					} else if l == 0 {
+						r.state = requestStateDone
+						return totalBytesConsumed, nil
+					}
+
+					r.ContentLength = l
+					r.state = requestStateParsingBody
+				} else {
+					r.state = requestStateDone
+				}
 				break
 			}
 		}
 
 		return totalBytesConsumed, nil
+	case requestStateParsingBody:
+		contentLength := r.ContentLength
+		prevBodyLen := len(r.Body)
+		dataLen := len(data)
+
+		remaining := contentLength - prevBodyLen
+		if remaining <= 0 {
+			r.state = requestStateDone
+			return 0, nil
+		}
+
+		toRead := min(dataLen, remaining)
+
+		r.Body = append(r.Body, data[:toRead]...)
+		bodyLen := len(r.Body)
+
+		// need more data
+		if bodyLen < contentLength {
+			return toRead, nil
+		} else if bodyLen > contentLength {
+			return 0, errors.New("body bigger than reported content length")
+		}
+
+		r.state = requestStateDone
+		return toRead, nil
 	default:
 		return 0, errors.New("unknown data state")
 	}
