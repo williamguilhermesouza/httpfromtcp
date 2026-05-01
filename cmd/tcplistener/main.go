@@ -44,6 +44,9 @@ func main() {
 			fmt.Printf("- %v: %v\n", k, v)
 		}
 
+		fmt.Println("Body:")
+		fmt.Println(string(request.Body))
+
 		fmt.Println("connection closed")
 	}
 }
