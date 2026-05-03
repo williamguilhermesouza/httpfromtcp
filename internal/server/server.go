@@ -13,10 +13,9 @@ import (
 )
 
 type Server struct {
-	Port     int
 	listener net.Listener
 	IsClosed atomic.Bool
-	Handler  Handler
+	handler  Handler
 }
 
 type Handler func(w io.Writer, req *request.Request) *HandlerError
@@ -33,9 +32,8 @@ func Serve(port int, handler Handler) (*Server, error) {
 	}
 
 	server := &Server{
-		Port:     port,
 		listener: listener,
-		Handler:  handler,
+		handler:  handler,
 	}
 	go server.listen()
 
@@ -73,16 +71,16 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 
-	buffer := bytes.Buffer{}
+	buffer := bytes.NewBuffer([]byte{})
 
-	hErr := s.Handler(&buffer, req)
+	hErr := s.handler(buffer, req)
 	if hErr != nil {
 		WriteHandlerError(conn, hErr)
 		return
 	}
 
+	response.WriteStatusLine(conn, response.StatusOK)
 	headers := response.GetDefaultHeaders(buffer.Len())
-	response.WriteStatusLine(conn, 200)
 	response.WriteHeaders(conn, headers)
 	conn.Write(buffer.Bytes())
 }
