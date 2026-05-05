@@ -2,6 +2,7 @@
 package response
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -10,10 +11,22 @@ import (
 
 type StatusCode int
 
+type Writer struct {
+	Writer      io.Writer
+	WriterState int
+}
+
 const (
 	StatusOK                  StatusCode = 200
 	StatusBadRequest          StatusCode = 400
 	StatusInternalServerError StatusCode = 500
+)
+
+const (
+	writerStateWriteStatusLine int = 0
+	writerStateWriteHeaders    int = 1
+	writerStateWriteBody       int = 2
+	writerStateDone            int = 3
 )
 
 var statusReasonByCode = map[StatusCode]string{
@@ -22,13 +35,19 @@ var statusReasonByCode = map[StatusCode]string{
 	500: "Internal Server Error",
 }
 
-func WriteStatusLine(w io.Writer, statusCode StatusCode) error {
+func (w *Writer) WriteStatusLine(statusCode StatusCode) error {
+	if w.WriterState != writerStateWriteStatusLine {
+		return errors.New("expected writer in the initial state")
+	}
+
 	statusLine := fmt.Sprintf(
 		"HTTP/1.1 %v %v\r\n",
 		statusCode,
 		statusReasonByCode[statusCode])
 
-	_, err := w.Write([]byte(statusLine))
+	_, err := w.Writer.Write([]byte(statusLine))
+
+	w.WriterState = writerStateWriteHeaders
 	return err
 }
 
@@ -42,16 +61,31 @@ func GetDefaultHeaders(contentLen int) headers.Headers {
 	return h
 }
 
-func WriteHeaders(w io.Writer, headers headers.Headers) error {
+func (w *Writer) WriteHeaders(headers headers.Headers) error {
+	if w.WriterState != writerStateWriteHeaders {
+		return errors.New("expected state to write body")
+	}
 
 	for key, value := range headers {
 		item := fmt.Sprintf("%v: %v\r\n", key, value)
-		_, err := w.Write([]byte(item))
+		_, err := w.Writer.Write([]byte(item))
 		if err != nil {
 			return err
 		}
 	}
 
-	_, err := w.Write([]byte("\r\n"))
+	_, err := w.Writer.Write([]byte("\r\n"))
+
+	w.WriterState = writerStateWriteBody
 	return err
+}
+
+func (w *Writer) WriteBody(p []byte) (int, error) {
+	if w.WriterState != writerStateWriteBody {
+		return 0, errors.New("expected state to write body")
+	}
+
+	wroteBytes, err := w.Writer.Write(p)
+	w.WriterState = writerStateDone
+	return wroteBytes, err
 }

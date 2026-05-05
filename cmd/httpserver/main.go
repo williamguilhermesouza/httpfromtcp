@@ -1,7 +1,6 @@
 package main
 
 import (
-	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -28,20 +27,66 @@ func main() {
 	log.Println("Server gracefully stopped")
 }
 
-func HandlerTest(w io.Writer, req *request.Request) *server.HandlerError {
+func HandlerTest(w *response.Writer, req *request.Request) *server.HandlerError {
 	switch req.RequestLine.RequestTarget {
 	case "/yourproblem":
-		return &server.HandlerError{
-			StatusCode: response.StatusBadRequest,
-			Message:    "Your problem is not my problem\n",
-		}
+		w.WriteStatusLine(400)
+		content := `
+<html>
+  <head>
+	<title>400 Bad Request</title>
+  </head>
+  <body>
+	<h1>Bad Request</h1>
+	<p>Your request honestly kinda sucked.</p>
+  </body>
+</html>
+`
+
+		headers := response.GetDefaultHeaders(len(content))
+		headers["content-type"] = "text/html"
+
+		w.WriteHeaders(headers)
+		w.WriteBody([]byte(content))
 	case "/myproblem":
-		return &server.HandlerError{
-			StatusCode: response.StatusInternalServerError,
-			Message:    "Woopsie, my bad\n",
-		}
+		w.WriteStatusLine(500)
+		content := `
+<html>
+  <head>
+	<title>500 Internal Server Error</title>
+  </head>
+  <body>
+	<h1>Internal Server Error</h1>
+	<p>Okay, you know what? This one is on me.</p>
+  </body>
+</html>
+`
+
+		headers := response.GetDefaultHeaders(len(content))
+		headers["content-type"] = "text/html"
+
+		w.WriteHeaders(headers)
+		w.WriteBody([]byte(content))
 	default:
-		w.Write([]byte("All good, frfr\n"))
-		return nil
+		w.WriteStatusLine(200)
+		content := `
+<html>
+  <head>
+	<title>200 OK</title>
+  </head>
+  <body>
+	<h1>Success!</h1>
+	<p>Your request was an absolute banger.</p>
+  </body>
+</html>
+`
+
+		headers := response.GetDefaultHeaders(len(content))
+		headers["content-type"] = "text/html"
+
+		w.WriteHeaders(headers)
+		w.WriteBody([]byte(content))
 	}
+
+	return nil
 }
