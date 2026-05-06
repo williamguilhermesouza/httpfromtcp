@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/williamguilhermesouza/httpfromtcp/internal/headers"
 )
@@ -88,4 +89,36 @@ func (w *Writer) WriteBody(p []byte) (int, error) {
 	wroteBytes, err := w.Writer.Write(p)
 	w.WriterState = writerStateDone
 	return wroteBytes, err
+}
+
+func (w *Writer) WriteChunkedBody(p []byte) (int, error) {
+	chunkSize := len(p)
+	hexaChunkSize := strconv.FormatInt(int64(chunkSize), 16)
+	totalWritenBytes, err := w.Writer.Write([]byte(hexaChunkSize))
+	if err != nil {
+		return 0, err
+	}
+
+	chunkWritenBytes, err := w.Writer.Write(p)
+	if err != nil {
+		return 0, err
+	}
+
+	totalWritenBytes += chunkWritenBytes
+	return totalWritenBytes, nil
+}
+
+func (w *Writer) WriteChunkedBodyDone() (int, error) {
+	totalWritenBytes, err := w.Writer.Write([]byte("0\r\n"))
+	if err != nil {
+		return 0, err
+	}
+
+	chunkWritenBytes, err := w.Writer.Write([]byte("\r\n"))
+	if err != nil {
+		return 0, err
+	}
+
+	totalWritenBytes += chunkWritenBytes
+	return totalWritenBytes, nil
 }

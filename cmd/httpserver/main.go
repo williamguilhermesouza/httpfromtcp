@@ -2,8 +2,10 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/williamguilhermesouza/httpfromtcp/internal/request"
@@ -14,7 +16,7 @@ import (
 const port = 42069
 
 func main() {
-	server, err := server.Serve(port, HandlerTest)
+	server, err := server.Serve(port, BinProxyHandler)
 	if err != nil {
 		log.Fatalf("Error starting server: %v", err)
 	}
@@ -25,6 +27,67 @@ func main() {
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	<-sigChan
 	log.Println("Server gracefully stopped")
+}
+
+func BinProxyHandler(w *response.Writer, req *request.Request) *server.HandlerError {
+	if !strings.HasPrefix(req.RequestLine.RequestTarget, "/httpbin/") {
+		return nil
+	}
+
+	getValue := strings.TrimPrefix(req.RequestLine.RequestTarget, "/httpbin/")
+
+	url := "https://httpbin.org/" + getValue
+
+	headers := response.GetDefaultHeaders(0)
+	delete(headers, "content-length")
+	headers["transfer-encoding"] = "chunked"
+
+	res, err := http.Get(url)
+	if err != nil {
+		code := response.StatusCode(res.StatusCode)
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    "failed getting from httpbin with err" + err.Error(),
+		}
+	}
+
+	buffer := make([]byte, 1024)
+
+	for {
+		n, readErr := res.Body.Read(buffer)
+		if readErr != nil {
+			code := response.StatusCode(res.StatusCode)
+			return &server.HandlerError{
+				StatusCode: code,
+				Message:    readErr.Error(),
+			}
+		}
+
+		if n == 0 {
+			break
+		}
+
+		log.Printf("chunked bytes read: %v\n", n)
+		_, readErr = w.WriteChunkedBody(buffer[:n])
+		if readErr != nil {
+			code := response.StatusCode(res.StatusCode)
+			return &server.HandlerError{
+				StatusCode: code,
+				Message:    readErr.Error(),
+			}
+		}
+	}
+
+	_, err = w.WriteChunkedBodyDone()
+	if err != nil {
+		code := response.StatusCode(res.StatusCode)
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    err.Error(),
+		}
+	}
+
+	return nil
 }
 
 func HandlerTest(w *response.Writer, req *request.Request) *server.HandlerError {
