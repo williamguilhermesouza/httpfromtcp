@@ -20,7 +20,7 @@ import (
 const port = 42069
 
 func main() {
-	server, err := server.Serve(port, BinProxyHandler)
+	server, err := server.Serve(port, VideoHandler)
 	if err != nil {
 		log.Fatalf("Error starting server: %v", err)
 	}
@@ -31,6 +31,37 @@ func main() {
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	<-sigChan
 	log.Println("Server gracefully stopped")
+}
+
+func VideoHandler(w *response.Writer, req *request.Request) *server.HandlerError {
+	if !strings.Contains(req.RequestLine.RequestTarget, "video") {
+		return nil
+	}
+
+	file, err := os.ReadFile("assets/vim.mp4")
+
+	if err != nil {
+		code := response.StatusCode(500)
+		log.Println(err.Error())
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    "failed reading file" + err.Error(),
+		}
+	}
+
+	resHeaders := response.GetDefaultHeaders(len(file))
+	delete(resHeaders, "content-length")
+	resHeaders["transfer-encoding"] = "chunked"
+	resHeaders["content-type"] = "video/mp4"
+
+	w.WriteStatusLine(200)
+	w.WriteHeaders(resHeaders)
+	//w.WriteBody(file)
+	w.WriteChunkedBody(file)
+	w.WriteChunkedBodyDone()
+	w.WriteTrailers(headers.NewHeaders())
+
+	return nil
 }
 
 func BinProxyHandler(w *response.Writer, req *request.Request) *server.HandlerError {
