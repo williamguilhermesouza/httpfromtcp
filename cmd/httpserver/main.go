@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -8,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/williamguilhermesouza/httpfromtcp/internal/headers"
 	"github.com/williamguilhermesouza/httpfromtcp/internal/request"
 	"github.com/williamguilhermesouza/httpfromtcp/internal/response"
 	"github.com/williamguilhermesouza/httpfromtcp/internal/server"
@@ -38,9 +42,13 @@ func BinProxyHandler(w *response.Writer, req *request.Request) *server.HandlerEr
 
 	url := "https://httpbin.org/" + getValue
 
-	headers := response.GetDefaultHeaders(0)
-	delete(headers, "content-length")
-	headers["transfer-encoding"] = "chunked"
+	resHeaders := response.GetDefaultHeaders(0)
+	delete(resHeaders, "content-length")
+	resHeaders["transfer-encoding"] = "chunked"
+
+	if getValue == "html" {
+		resHeaders["trailer"] = "X-Content-SHA256, X-Content-Length"
+	}
 
 	res, err := http.Get(url)
 	if err != nil {
@@ -52,23 +60,46 @@ func BinProxyHandler(w *response.Writer, req *request.Request) *server.HandlerEr
 	}
 
 	buffer := make([]byte, 1024)
+	resBody := make([]byte, 0)
+
+	err = w.WriteStatusLine(response.StatusOK)
+	if err != nil {
+		code := response.StatusCode(res.StatusCode)
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    "failed writing status line" + err.Error(),
+		}
+	}
+
+	err = w.WriteHeaders(resHeaders)
+	if err != nil {
+		code := response.StatusCode(res.StatusCode)
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    "failed writing headers" + err.Error(),
+		}
+	}
 
 	for {
 		n, readErr := res.Body.Read(buffer)
-		if readErr != nil {
-			code := response.StatusCode(res.StatusCode)
-			return &server.HandlerError{
-				StatusCode: code,
-				Message:    readErr.Error(),
+
+		if n > 0 {
+			resBody = append(resBody, buffer[:n]...)
+			log.Printf("chunked bytes read: %v\n", n)
+			_, readErr = w.WriteChunkedBody(buffer[:n])
+			if readErr != nil {
+				code := response.StatusCode(res.StatusCode)
+				return &server.HandlerError{
+					StatusCode: code,
+					Message:    readErr.Error(),
+				}
 			}
 		}
 
-		if n == 0 {
+		if readErr == io.EOF {
 			break
 		}
 
-		log.Printf("chunked bytes read: %v\n", n)
-		_, readErr = w.WriteChunkedBody(buffer[:n])
 		if readErr != nil {
 			code := response.StatusCode(res.StatusCode)
 			return &server.HandlerError{
@@ -79,6 +110,21 @@ func BinProxyHandler(w *response.Writer, req *request.Request) *server.HandlerEr
 	}
 
 	_, err = w.WriteChunkedBodyDone()
+	if err != nil {
+		code := response.StatusCode(res.StatusCode)
+		return &server.HandlerError{
+			StatusCode: code,
+			Message:    err.Error(),
+		}
+	}
+
+	trailers := headers.NewHeaders()
+	hashsum := sha256.Sum256(resBody)
+	contentLen := len(resBody)
+	trailers["x-content-sha256"] = fmt.Sprintf("%x", hashsum)
+	trailers["x-content-length"] = fmt.Sprintf("%d", contentLen)
+
+	err = w.WriteTrailers(trailers)
 	if err != nil {
 		code := response.StatusCode(res.StatusCode)
 		return &server.HandlerError{

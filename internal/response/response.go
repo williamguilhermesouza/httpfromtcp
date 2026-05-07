@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 
 	"github.com/williamguilhermesouza/httpfromtcp/internal/headers"
 )
@@ -28,9 +27,10 @@ const (
 	writerStateWriteHeaders    int = 1
 	writerStateWriteBody       int = 2
 	writerStateDone            int = 3
+	writerStateWriteTrailers   int = 4
 )
 
-var statusReasonByCode = map[StatusCode]string{
+var StatusReasonByCode = map[StatusCode]string{
 	200: "OK",
 	400: "Bad Request",
 	500: "Internal Server Error",
@@ -44,7 +44,7 @@ func (w *Writer) WriteStatusLine(statusCode StatusCode) error {
 	statusLine := fmt.Sprintf(
 		"HTTP/1.1 %v %v\r\n",
 		statusCode,
-		statusReasonByCode[statusCode])
+		StatusReasonByCode[statusCode])
 
 	_, err := w.Writer.Write([]byte(statusLine))
 
@@ -87,38 +87,68 @@ func (w *Writer) WriteBody(p []byte) (int, error) {
 	}
 
 	wroteBytes, err := w.Writer.Write(p)
-	w.WriterState = writerStateDone
+	w.WriterState = writerStateWriteTrailers
 	return wroteBytes, err
 }
 
 func (w *Writer) WriteChunkedBody(p []byte) (int, error) {
-	chunkSize := len(p)
-	hexaChunkSize := strconv.FormatInt(int64(chunkSize), 16)
-	totalWritenBytes, err := w.Writer.Write([]byte(hexaChunkSize))
-	if err != nil {
-		return 0, err
+	if w.WriterState != writerStateWriteBody {
+		return 0, errors.New("expected state to write body")
 	}
 
-	chunkWritenBytes, err := w.Writer.Write(p)
-	if err != nil {
-		return 0, err
-	}
+	total := 0
 
-	totalWritenBytes += chunkWritenBytes
-	return totalWritenBytes, nil
+	// chunk size in HEX + CRLF
+	n, err := fmt.Fprintf(w.Writer, "%x\r\n", len(p))
+	if err != nil {
+		return total, err
+	}
+	total += n
+
+	// chunk data
+	n, err = w.Writer.Write(p)
+	if err != nil {
+		return total, err
+	}
+	total += n
+
+	// CRLF after data
+	n, err = w.Writer.Write([]byte("\r\n"))
+	if err != nil {
+		return total, err
+	}
+	total += n
+
+	return total, nil
 }
 
 func (w *Writer) WriteChunkedBodyDone() (int, error) {
-	totalWritenBytes, err := w.Writer.Write([]byte("0\r\n"))
+	if w.WriterState != writerStateWriteBody {
+		return 0, errors.New("invalid state")
+	}
+
+	n, err := w.Writer.Write([]byte("0\r\n"))
 	if err != nil {
 		return 0, err
 	}
 
-	chunkWritenBytes, err := w.Writer.Write([]byte("\r\n"))
-	if err != nil {
-		return 0, err
+	w.WriterState = writerStateWriteTrailers
+	return n, nil
+}
+
+func (w *Writer) WriteTrailers(h headers.Headers) error {
+	if w.WriterState != writerStateWriteTrailers {
+		return errors.New("expected state to write trailers")
 	}
 
-	totalWritenBytes += chunkWritenBytes
-	return totalWritenBytes, nil
+	for k, v := range h {
+		if _, err := fmt.Fprintf(w.Writer, "%s: %s\r\n", k, v); err != nil {
+			return err
+		}
+	}
+
+	// final CRLF (ends trailers)
+	_, err := w.Writer.Write([]byte("\r\n"))
+	w.WriterState = writerStateDone
+	return err
 }
